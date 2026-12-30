@@ -37,6 +37,14 @@ import {PWAInstallButton} from './components/PWAInstallButton';
 import {StorageView} from './components/StorageView';
 import {TrackRow} from './components/TrackRow';
 import {useOnlineStatus} from './hooks/useOnlineStatus';
+import {
+  apiGetAlbum,
+  apiGetLyrics,
+  apiGetTrending,
+  apiGetYouTubeInfo,
+  apiSearch,
+  resolveDirectAudioUrl,
+} from './lib/api';
 import {audioEngine, DEFAULT_EQ_SETTINGS} from './lib/audioEngine';
 import {
   clearAllOfflineTracks,
@@ -148,6 +156,8 @@ export default function App() {
   const [trendingTracks, setTrendingTracks] = useState<Track[]>([]);
   const [discoverAlbums, setDiscoverAlbums] = useState<Album[]>([]);
   const [discoverLoading, setDiscoverLoading] = useState(true);
+  const [discoverError, setDiscoverError] = useState<string | null>(null);
+  const [reloadKey, setReloadKey] = useState(0);
 
   // Search & YouTube Import
   const [searchQuery, setSearchQuery] = useState('');
@@ -272,36 +282,31 @@ export default function App() {
     refreshLocalLibrary();
   }, [refreshLocalLibrary]);
 
-  // Load trending tracks from Express proxy
+  // Load trending tracks via /api/trending with automatic direct CORS fallback
   useEffect(() => {
     let active = true;
     const loadTrending = async () => {
-      if (!isOnline) {
-        setDiscoverLoading(false);
-        return;
-      }
       setDiscoverLoading(true);
+      setDiscoverError(null);
       try {
-        const res = await fetch(`/api/trending?genre=${encodeURIComponent(selectedGenre)}`);
-        if (!res.ok) throw new Error('failed');
-        const data = (await res.json()) as {tracks?: Track[]; albums?: Album[]};
+        const data = await apiGetTrending(selectedGenre);
         if (active) {
-          setTrendingTracks(data.tracks || []);
-          setDiscoverAlbums(data.albums || []);
+          setTrendingTracks(data.tracks);
+          setDiscoverAlbums(data.albums);
         }
       } catch {
         if (active) {
-          showToast('Nuk u arrit të lidhet me serverin audio.');
+          setDiscoverError('Nuk u arrit të lidhet me serverin audio.');
         }
       } finally {
         if (active) setDiscoverLoading(false);
       }
     };
-    loadTrending();
+    void loadTrending();
     return () => {
       active = false;
     };
-  }, [selectedGenre, isOnline, showToast]);
+  }, [selectedGenre, reloadKey]);
 
   // Debounced fast search for songs and albums
   useEffect(() => {
@@ -316,13 +321,9 @@ export default function App() {
     const timer = window.setTimeout(async () => {
       setSearchLoading(true);
       try {
-        const res = await fetch(
-          `/api/search?q=${encodeURIComponent(q)}&type=${encodeURIComponent(searchFilter)}`,
-        );
-        if (!res.ok) throw new Error('search failed');
-        const data = (await res.json()) as {tracks?: Track[]; albums?: Album[]};
-        setSearchTracks(data.tracks || []);
-        setSearchAlbums(data.albums || []);
+        const data = await apiSearch(q, searchFilter);
+        setSearchTracks(data.tracks);
+        setSearchAlbums(data.albums);
         setRecentSearches((prev) => {
           const next = [q, ...prev.filter((item) => item.toLowerCase() !== q.toLowerCase())].slice(0, 6);
           try {
@@ -371,19 +372,8 @@ export default function App() {
         setLyricsLoading(false);
         return;
       }
-      if (!isOnline) {
-        if (!cancelled) {
-          setLyrics(null);
-          setLyricsLoading(false);
-        }
-        return;
-      }
       try {
-        const res = await fetch(
-          `/api/lyrics?artist=${encodeURIComponent(currentTrack.artist)}&title=${encodeURIComponent(currentTrack.title)}`,
-        );
-        if (!res.ok) throw new Error('lyrics failed');
-        const data = (await res.json()) as StoredLyrics;
+        const data = await apiGetLyrics(currentTrack.artist, currentTrack.title);
         if (!cancelled) {
           setLyrics(data);
           if (data.syncedLyrics || data.plainLyrics) {
@@ -396,11 +386,11 @@ export default function App() {
         if (!cancelled) setLyricsLoading(false);
       }
     };
-    loadLyrics();
+    void loadLyrics();
     return () => {
       cancelled = true;
     };
-  }, [currentTrack, isOnline]);
+  }, [currentTrack]);
 
   // Cleanup blob URL on unmount
   useEffect(() => {
@@ -532,14 +522,19 @@ export default function App() {
       try {
         const offlineBlob = await getOfflineAudioBlob(track.id);
         let src = track.audioUrl;
+        let fallbackSrc = '';
         if (offlineBlob) {
           const objectUrl = URL.createObjectURL(offlineBlob);
           activeObjectUrlRef.current = objectUrl;
           src = objectUrl;
-        } else if (!src) {
-          showToast('Ky skedar nuk është i disponueshëm offline.');
-          setIsPlaying(false);
-          return;
+        } else {
+          fallbackSrc = resolveDirectAudioUrl(track);
+          if (!src && !fallbackSrc) {
+            showToast('Ky skedar nuk është i disponueshëm offline.');
+            setIsPlaying(false);
+            return;
+          }
+          if (!src) src = fallbackSrc;
         }
 
         audio.crossOrigin = 'anonymous';
@@ -549,7 +544,17 @@ export default function App() {
           void audioEngine.resume();
         }
         audioEngine.setWantPlaying(true);
-        await audio.play();
+        try {
+          await audio.play();
+        } catch (playErr) {
+          // If /api/audio/proxy failed (e.g. static PWA host), retry directly from CORS audio stream
+          if (fallbackSrc && fallbackSrc !== src) {
+            audio.src = fallbackSrc;
+            await audio.play();
+          } else {
+            throw playErr;
+          }
+        }
         setIsPlaying(true);
 
         void recordRecentTrack(track).catch(() => {});
@@ -919,9 +924,7 @@ export default function App() {
     setAlbumLoading(true);
     setSelectedAlbum({album, tracks: []});
     try {
-      const res = await fetch(`/api/album/${encodeURIComponent(album.id)}`);
-      if (!res.ok) throw new Error('failed');
-      const data = (await res.json()) as {album: Album; tracks: Track[]};
+      const data = await apiGetAlbum(album.id);
       setSelectedAlbum(data);
     } catch {
       showToast('Nuk u arrit të hapet albumi.');
@@ -939,12 +942,7 @@ export default function App() {
     setYoutubeLoading(true);
     setYoutubeResult(null);
     try {
-      const res = await fetch(`/api/youtube/info?url=${encodeURIComponent(url)}`);
-      const data = await res.json();
-      if (!res.ok) {
-        showToast(data.error || 'Nuk u arrit të lexohet lidhja e YouTube.');
-        return;
-      }
+      const data = await apiGetYouTubeInfo(url);
       setYoutubeResult({
         title: data.youtube.title,
         artist: data.youtube.artist,
@@ -954,7 +952,7 @@ export default function App() {
         alternatives: data.alternatives || [],
       });
     } catch {
-      showToast('Gabim gjatë importimit nga YouTube.');
+      showToast('Nuk u arrit të lexohet lidhja e YouTube.');
     } finally {
       setYoutubeLoading(false);
     }
@@ -1425,8 +1423,17 @@ export default function App() {
                   ) : offlineTracks.length > 0 ? (
                     renderTrackList(offlineTracks)
                   ) : (
-                    <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-8 text-center text-sm text-[var(--ink-muted)]">
-                      Nuk ka lidhje interneti. Shkoni te Memoria për të shtuar skedarë MP3 nga telefoni.
+                    <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-8 text-center space-y-3">
+                      <p className="text-sm text-[var(--ink-muted)]">
+                        {discoverError || 'Nuk u gjetën këngë për këtë kategori momentalisht.'}
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => setReloadKey((k) => k + 1)}
+                        className="inline-flex items-center justify-center rounded-lg bg-[var(--accent)] px-4 py-2 text-sm font-medium text-white hover:bg-[var(--accent-strong)] transition-colors min-h-[42px] cursor-pointer"
+                      >
+                        Provo përsëri
+                      </button>
                     </div>
                   )}
                 </section>

@@ -11,6 +11,7 @@ export interface Track {
   source: TrackSource;
   sourceId?: string;
   audioUrl: string;
+  directAudioUrl?: string;
   isPreview: boolean;
   youtubeUrl?: string;
   year?: string;

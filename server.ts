@@ -23,6 +23,7 @@ interface ApiTrack {
   source: 'audius' | 'itunes' | 'youtube-match' | 'local';
   sourceId?: string;
   audioUrl: string;
+  directAudioUrl?: string;
   isPreview: boolean;
   youtubeUrl?: string;
   year?: string;
@@ -169,6 +170,7 @@ function mapAudiusTrack(t: AudiusTrack): ApiTrack {
     source: 'audius',
     sourceId: t.id,
     audioUrl: `/api/audio/proxy?source=audius&id=${encodeURIComponent(t.id)}`,
+    directAudioUrl: `https://api.audius.co/v1/tracks/${encodeURIComponent(t.id)}/stream?app_name=${AUDIUS_APP_NAME}`,
     isPreview: false,
     year,
   };
@@ -187,6 +189,7 @@ function mapItunesTrack(item: ItunesResult): ApiTrack | null {
     source: 'itunes',
     sourceId: String(item.trackId),
     audioUrl: `/api/audio/proxy?url=${encodeURIComponent(item.previewUrl)}`,
+    directAudioUrl: item.previewUrl,
     isPreview: true,
     year: item.releaseDate ? item.releaseDate.slice(0, 4) : undefined,
   };
@@ -271,13 +274,29 @@ app.get('/api/trending', async (req: Request, res: Response) => {
     if (genre && genre !== 'Të gjitha') {
       params.set('genre', genre);
     }
-    const data = await fetchJsonWithTimeout<{data?: AudiusTrack[]}>(
-      `${AUDIUS_BASE}/tracks/trending?${params.toString()}`,
-    );
-    const tracks = (data.data || [])
-      .filter((t) => typeof t.id === 'string' && (t.duration || 0) >= 45 && (t.duration || 0) <= 900)
-      .slice(0, 18)
-      .map(mapAudiusTrack);
+    let tracks: ApiTrack[] = [];
+    for (const base of [AUDIUS_BASE, 'https://api.audius.co/v1']) {
+      try {
+        const data = await fetchJsonWithTimeout<{data?: AudiusTrack[]}>(
+          `${base}/tracks/trending?${params.toString()}`,
+        );
+        tracks = (data.data || [])
+          .filter((t) => typeof t.id === 'string' && (t.duration || 0) >= 45 && (t.duration || 0) <= 900)
+          .slice(0, 18)
+          .map(mapAudiusTrack);
+        if (tracks.length > 0) break;
+      } catch {
+        // Try backup host
+      }
+    }
+
+    // Some genres (e.g. "Lo-fi") are not indexed under Audius trending; fall back to search
+    if (tracks.length === 0 && genre && genre !== 'Të gjitha') {
+      tracks = await searchAudius(genre, 18);
+    }
+    if (tracks.length === 0) {
+      tracks = await searchItunesSongs(genre && genre !== 'Të gjitha' ? genre : 'Dua Lipa', 14);
+    }
 
     // Also include curated albums query for discovery
     const albums = await searchItunesAlbums(genre && genre !== 'Të gjitha' ? genre : 'Dua Lipa', 8);

@@ -1,4 +1,5 @@
 import type {Playlist, StorageEstimateInfo, StoredLyrics, Track} from '../types/music';
+import {apiGetLyrics, resolveDirectAudioUrl} from './api';
 
 const DB_NAME = 'vale_music_db';
 const DB_VERSION = 1;
@@ -171,13 +172,28 @@ export async function clearAllOfflineTracks(): Promise<void> {
   await idbClear(STORE_OFFLINE);
 }
 
-// Download track from server proxy with real byte progress into IndexedDB
+// Download track from server proxy (with direct CORS fallback) and save into IndexedDB
 export async function downloadTrackForOffline(
   track: Track,
   onProgress?: (pct: number) => void,
 ): Promise<Track> {
-  const res = await fetch(track.audioUrl);
-  if (!res.ok) {
+  const candidates = [track.audioUrl, resolveDirectAudioUrl(track)].filter(
+    (u, i, arr) => Boolean(u) && arr.indexOf(u) === i,
+  );
+  let res: Response | null = null;
+  for (const url of candidates) {
+    try {
+      const attempt = await fetch(url);
+      const ct = attempt.headers.get('content-type') || '';
+      if (attempt.ok && !ct.includes('text/html')) {
+        res = attempt;
+        break;
+      }
+    } catch {
+      // Try next candidate
+    }
+  }
+  if (!res) {
     throw new Error('Shkarkimi dështoi.');
   }
 
@@ -210,11 +226,9 @@ export async function downloadTrackForOffline(
   // Also cache synced lyrics quietly so lyrics work offline
   let lyrics: StoredLyrics | null = null;
   try {
-    const lRes = await fetch(
-      `/api/lyrics?artist=${encodeURIComponent(track.artist)}&title=${encodeURIComponent(track.title)}`,
-    );
-    if (lRes.ok) {
-      lyrics = (await lRes.json()) as StoredLyrics;
+    const fetched = await apiGetLyrics(track.artist, track.title);
+    if (fetched.syncedLyrics || fetched.plainLyrics) {
+      lyrics = fetched;
     }
   } catch {
     lyrics = null;
@@ -238,13 +252,29 @@ export async function saveAudioToDeviceStorage(track: Track): Promise<string> {
     ext = blob.type.includes('mp4') || blob.type.includes('m4a') ? 'm4a' : blob.type.includes('wav') ? 'wav' : 'mp3';
   } else {
     const sep = track.audioUrl.includes('?') ? '&' : '?';
-    const downloadUrl = `${track.audioUrl}${sep}download=1&format=mp3&filename=${encodeURIComponent(safeName)}`;
-    const res = await fetch(downloadUrl);
-    if (!res.ok) {
+    const proxyDownloadUrl = `${track.audioUrl}${sep}download=1&format=mp3&filename=${encodeURIComponent(safeName)}`;
+    const directUrl = resolveDirectAudioUrl(track);
+    const candidates = [proxyDownloadUrl, directUrl].filter(
+      (u, i, arr) => Boolean(u) && arr.indexOf(u) === i,
+    );
+    let okRes: Response | null = null;
+    for (const candidate of candidates) {
+      try {
+        const attempt = await fetch(candidate);
+        const ct = attempt.headers.get('content-type') || '';
+        if (attempt.ok && !ct.includes('text/html')) {
+          okRes = attempt;
+          ext = ct.includes('mp4') || ct.includes('m4a') ? 'm4a' : 'mp3';
+          break;
+        }
+      } catch {
+        // Try next candidate
+      }
+    }
+    if (!okRes) {
       throw new Error('Nuk u arrit të ruhet skedari audio.');
     }
-    blob = await res.blob();
-    ext = 'mp3';
+    blob = await okRes.blob();
   }
 
   const fileName = `${safeName || 'kenga'}.${ext}`;
