@@ -1,0 +1,6 @@
+{
+  "name": "Valë — Muzikë pa Reklama",
+  "description": "PWA minimaliste për dëgjim muzike pa reklama me lista të preferuara, shkarkim offline MP3, barazim audio, tekst në kohë reale dhe modalitet nate.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

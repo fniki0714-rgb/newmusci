@@ -1,0 +1,167 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  --canvas: #f5f6f7;
+  --surface: #ffffff;
+  --surface-elevated: #eceef1;
+  --surface-hover: #e5e8ec;
+  --border: #dfe3e8;
+  --ink: #111318;
+  --ink-muted: #58606e;
+  --ink-subtle: #788292;
+  --accent: #0c8a62;
+  --accent-strong: #097250;
+  --accent-soft: rgba(12, 138, 98, 0.11);
+  --danger: #c63636;
+  --player-bg: rgba(255, 255, 255, 0.92);
+  --font-sans: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+}
+
+.dark {
+  --canvas: #0e1014;
+  --surface: #151820;
+  --surface-elevated: #1c202a;
+  --surface-hover: #242936;
+  --border: #252a36;
+  --ink: #f1f3f5;
+  --ink-muted: #9aa2b1;
+  --ink-subtle: #6d7687;
+  --accent: #1db885;
+  --accent-strong: #26cc95;
+  --accent-soft: rgba(29, 184, 133, 0.14);
+  --danger: #e05a5a;
+  --player-bg: rgba(18, 21, 28, 0.92);
+}
+
+.dark.oled {
+  --canvas: #020304;
+  --surface: #090b0f;
+  --surface-elevated: #101319;
+  --surface-hover: #171b24;
+  --border: #191d26;
+  --ink: #d7dbe2;
+  --ink-muted: #7c8594;
+  --ink-subtle: #555e6e;
+  --accent: #1aa376;
+  --accent-strong: #22b886;
+  --accent-soft: rgba(26, 163, 118, 0.14);
+  --danger: #cf5252;
+  --player-bg: rgba(5, 6, 9, 0.96);
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    background-color: var(--canvas);
+    color: var(--ink);
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  body {
+    overflow-x: hidden;
+    background-color: var(--canvas);
+    color: var(--ink);
+    min-height: 100dvh;
+  }
+
+  .dark body {
+    letter-spacing: 0.005em;
+  }
+
+  button,
+  a,
+  input,
+  textarea,
+  select {
+    font-family: inherit;
+  }
+}
+
+.font-mono-tabular {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.pb-safe {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+.pt-safe {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+/* Custom sleek range slider for audio seek & EQ */
+input[type="range"].vale-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  background: transparent;
+  cursor: pointer;
+}
+
+input[type="range"].vale-slider::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 9999px;
+  background: var(--border);
+}
+
+input[type="range"].vale-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  margin-top: -5px;
+  border-radius: 9999px;
+  background: var(--accent);
+  border: 2px solid var(--surface);
+  transition: transform 150ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+input[type="range"].vale-slider:hover::-webkit-slider-thumb {
+  transform: scale(1.18);
+}
+
+input[type="range"].vale-slider::-moz-range-track {
+  height: 4px;
+  border-radius: 9999px;
+  background: var(--border);
+}
+
+input[type="range"].vale-slider::-moz-range-thumb {
+  width: 14px;
+  height: 14px;
+  border-radius: 9999px;
+  background: var(--accent);
+  border: 2px solid var(--surface);
+}
+
+/* Subtle custom scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--border);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--ink-subtle);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
